@@ -1,0 +1,25 @@
+{
+  "name": "celld-sqlite",
+  "version": "0.1.0",
+  "description": "SQLite-as-a-service on celld Durable Objects, speaking libSQL Hrana over WebSocket and HTTP",
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:celld": "PATH=$PWD/node_modules/.bin:$PATH ${CELLD_BIN:-celld} dev",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run test/engine.test.ts",
+    "test:integration": "vitest run test/integration.test.ts",
+    "test:celld": "TARGET=celld vitest run test/integration.test.ts",
+    "example": "node examples/drizzle.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@libsql/client": "^0.18.0",
+    "drizzle-orm": "^0.45.4",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  },
+  "private": true,
+  "type": "module"
+}
