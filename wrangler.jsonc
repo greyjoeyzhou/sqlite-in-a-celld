@@ -1,6 +1,6 @@
 {
   // Deployed as-is by `celld dev` / `celld deploy` (and by `wrangler dev`).
-  "name": "celld-sqlite",
+  "name": "sqlite-in-a-celld",
   "main": "src/index.ts",
   "compatibility_date": "2026-01-01",
   "durable_objects": {

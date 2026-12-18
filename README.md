@@ -1,12 +1,11 @@
-# celld-sqlite
+# sqlite-in-a-celld
 
 SQLite-as-a-service on Durable Objects: one Durable Object (a celld *cell*) per
 database, persisted to object storage by celld, spoken to with libSQL's
 **Hrana** protocol over WebSocket and HTTP, so `@libsql/client` and Drizzle's
 libsql driver work unchanged (both tested; Kysely's libsql dialect is untested).
 
-Phase 1 of the design in *SQLite-as-a-Service on celld: Personal Project
-Assessment*: TypeScript on celld, batch-only, per-database tokens, runtime
+Phase 1: TypeScript on celld, batch-only, per-database tokens, runtime
 database creation.
 
 > **celld status (checked 2026-12-18).** Deno stopped celld on 2026-12-10:
@@ -183,10 +182,10 @@ so the data must come back from the object store alone.
    that blocks writes other than `DELETE`/`DROP` once exceeded. Token rotation
    is immediate (no grace period).
 7. **Agent tooling:** CLI/MCP server with `create`, `migrate`, `fork`,
-   `snapshot`, `delete`, per the design doc.
+   `snapshot`, `delete`.
 8. **Protobuf** encodings (`hrana3-protobuf`, `v3-protobuf`): not offered;
    clients fall back to JSON.
 9. **Measure** commit latency against OVH object storage, and do the manual
    kill-and-restore on the VPS with the bucket only.
-10. Phase 2 (Rust, LTX/leases/read replicas) and phase 3 (PocketBase-like
-    layer) as in the design doc.
+10. Phase 2 (Rust, LTX/leases/read replicas) and phase 3 (a PocketBase-like
+    layer).

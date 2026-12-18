@@ -79,7 +79,7 @@ export default {
     const url = new URL(req.url);
     const path = url.pathname;
 
-    if (path === "/" || path === "/health") return json({ ok: true, service: "celld-sqlite" });
+    if (path === "/" || path === "/health") return json({ ok: true, service: "sqlite-in-a-celld" });
     if (path === "/v1/databases" || path.startsWith("/v1/databases/")) return controlPlane(req, env, path);
 
     // Data plane. Preferred: /db/<id>/<hrana path>. Fallback for clients given

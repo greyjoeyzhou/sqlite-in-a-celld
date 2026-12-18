@@ -8,7 +8,7 @@
 #   docker compose up -d celld        # Worker on http://127.0.0.1:8080
 #
 # Kill-and-restore by hand: `docker compose kill celld && docker compose rm -f celld
-# && docker volume rm celld-sqlite_celld-state && docker compose up -d celld`.
+# && docker volume rm <project>_celld-state && docker compose up -d celld`.
 services:
   minio:
     image: minio/minio:latest

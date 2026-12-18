@@ -1,5 +1,5 @@
 {
-  "name": "celld-sqlite",
+  "name": "sqlite-in-a-celld",
   "version": "0.1.0",
   "description": "SQLite-as-a-service on celld Durable Objects, speaking libSQL Hrana over WebSocket and HTTP",
   "scripts": {
