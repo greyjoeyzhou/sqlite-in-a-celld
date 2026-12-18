@@ -35,44 +35,76 @@ test/integration.test.ts  @libsql/client (HTTP+WS), Drizzle, raw Hrana, kill-and
 examples/drizzle.ts   Create a DB at runtime and use it from Drizzle
 scripts/build-celld.sh  Build celld v0.6.3 from the pinned commit into bin/celld
 scripts/deploy.sh     celld deploy with ADMIN_TOKEN injected
-docker-compose.yml    MinIO + one celld node (the single-VPS shape)
+scripts/k8s-node.sh   Container entrypoint: deploy, then run a celld node
+justfile              All local dev commands
+Tiltfile              Local k8s dev loop (OrbStack, Docker Desktop, k3s)
+Dockerfile.dev        celld v0.6.3 + Node/esbuild + the Worker source
+k8s/                  MinIO, bucket Job, celld Deployment, dev-only credentials
+docker-compose.yml    MinIO + one celld node, without Kubernetes
 ```
 
 ## Run it
 
-Requirements: Node 22+, and for celld a Rust toolchain (1.94+).
+Requirements: Node 22+ and [just](https://just.systems). For the local
+cluster: [Tilt](https://tilt.dev), kubectl, Docker, and one of OrbStack,
+Docker Desktop (Kubernetes enabled) or k3s. Building celld from source needs
+Rust 1.94+.
 
 ```sh
-npm install
-cp .dev.vars.example .dev.vars      # ADMIN_TOKEN=dev-admin-token
-
-# workerd (no bucket; state in .wrangler/)
-npm run dev                          # http://127.0.0.1:8787
-
-# celld 0.6.3 with its built-in local object store (state in .celld/dev)
-scripts/build-celld.sh               # ~5 min, produces bin/celld
-CELLD_BIN=bin/celld npm run dev:celld   # http://127.0.0.1:9876
+just install        # npm ci + .dev.vars (ADMIN_TOKEN=dev-admin-token)
+just                # list all recipes
 ```
 
-Then:
+### Local Kubernetes with Tilt (main dev loop)
 
 ```sh
-BASE_URL=http://127.0.0.1:8787 node examples/drizzle.ts
+just up             # tilt up: MinIO + bucket + celld on your current kube context
+just status         # pods, services, jobs
+just logs           # follow celld logs (just logs minio for MinIO)
+just test-k8s       # integration suite against it, incl. the restore drill
+just scale 2        # two celld nodes: writes acked by a peer, not the bucket
+just kill-nodes     # restore drill by hand: kill every node, watch them restore
+just down           # delete everything, MinIO volume included
 ```
 
-### celld against MinIO (S3-compatible)
+What runs: a `minio` Deployment (the bucket, standing in for OVH object
+storage), a Job that creates the `cells` bucket, and a `celld` Deployment
+built from `Dockerfile.dev` (the pinned `ghcr.io/denoland/celld:v0.6.3` binary
+plus Node and esbuild). Each node runs `celld deploy` and then serves. Its
+local state is an `emptyDir`, so a deleted pod is a fresh machine that has to
+restore from MinIO. Tilt forwards `:8080` (Worker), `:9000` (S3) and `:9001`
+(MinIO console). Edits under `src/` are synced into the pods and redeployed
+with `celld deploy`; the nodes adopt the new version in place.
+
+The cluster is detected from the kube context:
+
+| Context | Cluster | Images |
+| --- | --- | --- |
+| `orbstack` | OrbStack | built on the shared Docker daemon, no push |
+| `docker-desktop` | Docker Desktop | built on the shared Docker daemon, no push |
+| `default` or a name containing `k3s` | k3s | `docker build`, then `docker save \| sudo k3s ctr images import -` |
+
+Overrides: `LOCAL_CLUSTER=orbstack|docker|k3s` when the context name is
+unusual; `K3S_IMPORT_CMD` to change the k3s import (for example without
+`sudo`); `TILT_REGISTRY=localhost:5000` to push to a local registry that k3s
+mirrors instead of importing; `CELLD_SOURCE=build` to compile celld from the
+pinned commit if the published image disappears; `just up -- --replicas 2`.
+Tilt refuses any other context, so it never deploys to a remote cluster.
+
+### Without Kubernetes
 
 ```sh
-docker compose up -d minio createbucket
-ADMIN_TOKEN=change-me CELLD_BUCKET=s3://cells S3_ENDPOINT=http://127.0.0.1:9000 \
-  AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
-  scripts/deploy.sh
-docker compose up -d celld           # http://127.0.0.1:8080
+just dev            # wrangler dev (workerd) on :8787, state in .wrangler/
+just build-celld    # build celld v0.6.3 into bin/celld (~5 min)
+just dev-celld      # celld dev on :9876, local object store in .celld/dev
+just example        # create a DB and use it from Drizzle (just example http://127.0.0.1:9876)
+just compose-up     # MinIO + one celld node via docker compose, on :8080
 ```
 
-For the OVH VPS, the same `celld` flags apply with `--endpoint` pointing at the
-region-local OVH object storage. A single node waits for the bucket on every
-commit (celld's README quotes ~90 ms region-local), so batch writes.
+For the OVH VPS, run `celld` with the same flags as `scripts/k8s-node.sh`, with
+`--endpoint` pointing at the region-local OVH object storage, and deploy with
+`scripts/deploy.sh`. A single node waits for the bucket on every commit
+(celld's README quotes ~90 ms region-local), so batch writes.
 
 ## API
 
@@ -135,9 +167,11 @@ INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT (k) DO UPDATE SET n = n + 
 ## Tests
 
 ```sh
-npm test                      # engine unit tests on node:sqlite (12)
-npm run test:integration      # against wrangler dev (14)
-TARGET=celld CELLD_BIN=bin/celld npm run test:integration   # against celld dev (14)
+just test           # engine unit tests on node:sqlite (12)
+just test-int       # integration suite against wrangler dev (14)
+just test-celld     # integration suite against celld dev (14)
+just test-k8s       # integration suite against the Tilt deployment (14)
+just check          # typecheck + unit + wrangler + celld suites
 ```
 
 The integration suite starts the server itself and covers: control-plane auth
@@ -148,18 +182,27 @@ stale baton, `v3/cursor`); Drizzle (insert, `db.batch`, optimistic update,
 `db.transaction()` rejected with a clear cause); and **kill-and-restore**:
 write, `SIGKILL` the server's process group, and restart. Under celld the test
 also deletes the node's local disk (`.celld/dev/runtime`) before restarting,
-so the data must come back from the object store alone.
+so the data must come back from the object store alone. Against k8s
+(`TARGET=external`) it force-deletes the celld pods, and the replacement pods,
+starting from an empty `emptyDir`, must restore from MinIO.
 
 ### What was run (2026-12-18, Linux x86-64, Node 22.24)
 
-- `npm test`: 12/12 pass. `npm run typecheck`: clean.
-- Integration on `wrangler dev` 4.176 (workerd): 14/14 pass.
-- Integration on **celld 0.6.3 built from source** (`celld dev`, local object
-  store): 14/14 pass, including restore from the object store after kill -9
-  with the node directory deleted.
-- Not run: the MinIO compose file (no Docker daemon in that environment) and
-  any real S3 / OVH bucket, so commit latency against a remote bucket is
-  unmeasured.
+- `just check`: typecheck clean; unit 12/12; integration 14/14 on `wrangler dev`
+  4.176 (workerd); integration 14/14 on **celld 0.6.3 built from source**
+  (`celld dev`), including restore from the object store after kill -9 with
+  the node directory deleted.
+- The `TARGET=external` mode that `just test-k8s` uses: 14/14 against a
+  separately started `celld dev`, with a kill command that hard-kills the node,
+  wipes its disk and restarts it.
+- `just lint-k8s` (kubeconform, strict): 8/8 manifests valid. The Tiltfile was
+  evaluated with stubbed Tilt builtins for each context (orbstack,
+  docker-desktop, k3s `default`, k3s with `TILT_REGISTRY`, a rejected remote
+  context) to check cluster detection and image handling.
+- **Not run:** Tilt itself, `Dockerfile.dev`, a real cluster (OrbStack, Docker
+  Desktop, k3s), and the compose file. That environment had no Docker daemon
+  or Kubernetes, and Tilt could not be installed there. Also no real S3 or OVH
+  bucket, so commit latency against a remote bucket is unmeasured.
 
 ## Known gaps / next steps
 
