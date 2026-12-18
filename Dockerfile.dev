@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.7
+# Local-dev image: celld v0.6.3 + Node/esbuild + this Worker's source.
+# The entrypoint deploys the Worker to the fleet bucket, then runs a celld node.
+# Tilt live-syncs src/ into the container and re-runs `celld deploy`; the node
+# adopts the new version in place (no restart).
+#
+# CELLD_SOURCE=image (default) copies the binary from the published v0.6.3
+# image (amd64 + arm64). CELLD_SOURCE=build compiles it from the pinned commit
+# instead, in case the image is ever withdrawn (slow: ~5-10 min, cached after).
+ARG CELLD_SOURCE=image
+
+FROM ghcr.io/denoland/celld:v0.6.3@sha256:22bca1b40a9e4c434cc149d8913d7eaafa9792961a8c05f9fecf921d416216dc AS celld-image
+
+FROM rust:1-bookworm AS celld-build
+ARG CELLD_COMMIT=8702f6d186c77698dbfb30cf29e3b1922a88f008
+RUN git clone https://github.com/denoland/celld.git /src && git -C /src checkout "$CELLD_COMMIT"
+WORKDIR /src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --locked --profile lab -p celld && install -D -m 755 target/lab/celld /usr/local/bin/celld
+
+FROM celld-${CELLD_SOURCE} AS celld
+
+FROM node:22-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini && rm -rf /var/lib/apt/lists/*
+# esbuild is the only build tool `celld deploy` needs; keep it in step with package.json.
+RUN npm install -g esbuild@0.28.2
+COPY --from=celld /usr/local/bin/celld /usr/local/bin/celld
+WORKDIR /app
+COPY wrangler.jsonc package.json ./
+COPY src ./src
+COPY scripts/deploy.sh scripts/k8s-node.sh ./scripts/
+ENV CELLD_WATCH=/var/lib/celld/state
+EXPOSE 8080 8081
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/scripts/k8s-node.sh"]

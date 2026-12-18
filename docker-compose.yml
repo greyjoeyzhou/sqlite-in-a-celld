@@ -1,11 +1,10 @@
 # One celld node against a local MinIO bucket: the same shape as a single VPS
 # with object storage. Not exercised in CI here (see README "What was run").
 #
-#   docker compose up -d minio createbucket
-#   ADMIN_TOKEN=change-me CELLD_BUCKET=s3://cells S3_ENDPOINT=http://127.0.0.1:9000 \
-#     AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
-#     scripts/deploy.sh
-#   docker compose up -d celld        # Worker on http://127.0.0.1:8080
+#   just compose-up                   # Worker on http://127.0.0.1:8080
+#
+# (MinIO, bucket, `scripts/deploy.sh` from the host, then the celld node.)
+# For day-to-day work prefer the Tilt + local k8s setup (`just up`).
 #
 # Kill-and-restore by hand: `docker compose kill celld && docker compose rm -f celld
 # && docker volume rm <project>_celld-state && docker compose up -d celld`.
@@ -27,12 +26,8 @@ services:
       mc mb --ignore-existing local/cells"
 
   celld:
-    # ghcr.io/denoland/celld may disappear now that celld is discontinued, so
-    # build v0.6.3 from the pinned commit instead.
-    build:
-      context: https://github.com/denoland/celld.git#8702f6d186c77698dbfb30cf29e3b1922a88f008
-      args:
-        CELLD_PROFILE: lab
+    # The published v0.6.3 image (amd64 + arm64), pinned by digest.
+    image: ghcr.io/denoland/celld:v0.6.3@sha256:22bca1b40a9e4c434cc149d8913d7eaafa9792961a8c05f9fecf921d416216dc
     depends_on: [createbucket]
     environment:
       AWS_ACCESS_KEY_ID: minioadmin

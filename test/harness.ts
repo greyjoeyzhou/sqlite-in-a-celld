@@ -1,11 +1,15 @@
 // Starts the service under `wrangler dev` (workerd, default) or `celld dev`
 // (TARGET=celld, CELLD_BIN=/path/to/celld) and lets a test kill and restart it.
-import { spawn, type ChildProcess } from "node:child_process";
+// TARGET=external tests a server that is already running (e.g. the Tilt/k8s
+// setup): SERVER_URL is its URL and KILL_CMD is a shell command that kills the
+// node(s) hard; the test then waits for the replacement to come up.
+import { execSync, spawn, type ChildProcess } from "node:child_process";
 import { copyFileSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 
-export type Target = "wrangler" | "celld";
-export const TARGET: Target = process.env.TARGET === "celld" ? "celld" : "wrangler";
+export type Target = "wrangler" | "celld" | "external";
+export const TARGET: Target =
+  process.env.TARGET === "celld" ? "celld" : process.env.TARGET === "external" ? "external" : "wrangler";
 export const ADMIN_TOKEN = "dev-admin-token"; // from .dev.vars
 const ROOT = path.resolve(import.meta.dirname, "..");
 const BIN = path.join(ROOT, "node_modules", ".bin");
@@ -19,10 +23,10 @@ export interface Server {
   start(opts?: { clean?: boolean }): Promise<void>;
 }
 
-async function waitHealthy(url: string, proc: ChildProcess, logs: () => string): Promise<void> {
+async function waitHealthy(url: string, proc: ChildProcess | undefined, logs: () => string): Promise<void> {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
-    if (proc.exitCode !== null) throw new Error(`server exited early:\n${logs()}`);
+    if (proc && proc.exitCode !== null) throw new Error(`server exited early:\n${logs()}`);
     try {
       const r = await fetch(`${url}/health`);
       if (r.ok) return;
@@ -34,7 +38,28 @@ async function waitHealthy(url: string, proc: ChildProcess, logs: () => string):
   throw new Error(`server did not become healthy:\n${logs()}`);
 }
 
+function createExternalServer(): Server {
+  const url = (process.env.SERVER_URL ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
+  const killCmd = process.env.KILL_CMD;
+  return {
+    url,
+    async start() {
+      await waitHealthy(url, undefined, () => `no healthy server at ${url}`);
+    },
+    async kill() {
+      if (!killCmd) throw new Error("TARGET=external needs KILL_CMD for the durability test");
+      execSync(killCmd, { stdio: "inherit" });
+      // Wait until the old node is really gone before polling for the new one.
+      await new Promise((r) => setTimeout(r, 3000));
+    },
+    wipeLocalNodeState() {
+      /* a replacement pod starts with an empty emptyDir */
+    },
+  };
+}
+
 export function createServer(port: number): Server {
+  if (TARGET === "external") return createExternalServer();
   const url = `http://127.0.0.1:${port}`;
   const wranglerState = path.join(ROOT, ".wrangler", `test-state-${port}`);
   let proc: ChildProcess | undefined;

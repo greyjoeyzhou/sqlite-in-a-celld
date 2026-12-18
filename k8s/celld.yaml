@@ -1,0 +1,54 @@
+# celld nodes. Every replica deploys the Worker to the bucket on start (see
+# scripts/k8s-node.sh). Node-local state is an emptyDir on purpose: deleting a
+# pod is a real "fresh machine, same bucket" restore.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celld
+  namespace: sqlite-in-a-celld
+  labels: { app.kubernetes.io/name: celld }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: celld }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: celld }
+    spec:
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: celld
+          image: sqlite-in-a-celld-dev
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: internal, containerPort: 8081 }
+          env:
+            - { name: CELLD_BUCKET, value: "s3://cells" }
+            - { name: S3_ENDPOINT, value: "http://minio:9000" }
+            - { name: AWS_REGION, value: us-east-1 }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+          envFrom:
+            - secretRef: { name: dev-credentials }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: state, mountPath: /var/lib/celld }
+      volumes:
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: celld
+  namespace: sqlite-in-a-celld
+spec:
+  selector: { app.kubernetes.io/name: celld }
+  ports:
+    - { name: http, port: 8080, targetPort: http }

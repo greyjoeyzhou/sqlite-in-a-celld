@@ -1,0 +1,8 @@
+node_modules
+.git
+.wrangler
+.wrangler.deploy.json
+.celld
+.cache
+bin
+*.zip

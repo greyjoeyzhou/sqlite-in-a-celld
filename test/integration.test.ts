@@ -39,7 +39,8 @@ beforeAll(async () => {
   await server.start({ clean: true });
 });
 afterAll(async () => {
-  await server.kill();
+  // Leave an external server (e.g. the Tilt deployment) running.
+  if (TARGET !== "external") await server.kill();
 });
 
 describe(`control plane (${TARGET})`, () => {
@@ -186,7 +187,7 @@ describe(`drizzle (${TARGET})`, () => {
 });
 
 describe(`durability (${TARGET})`, () => {
-  it("survives kill -9 and restore" + (TARGET === "celld" ? " from the bucket alone" : ""), async () => {
+  it("survives kill -9 and restore" + (TARGET === "wrangler" ? "" : " from the bucket alone"), async () => {
     const created = await createDb("durable");
     let client = createClient({ url: created.url, authToken: created.token });
     await client.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)");
