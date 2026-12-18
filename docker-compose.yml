@@ -1,0 +1,53 @@
+# One celld node against a local MinIO bucket: the same shape as a single VPS
+# with object storage. Not exercised in CI here (see README "What was run").
+#
+#   docker compose up -d minio createbucket
+#   ADMIN_TOKEN=change-me CELLD_BUCKET=s3://cells S3_ENDPOINT=http://127.0.0.1:9000 \
+#     AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin \
+#     scripts/deploy.sh
+#   docker compose up -d celld        # Worker on http://127.0.0.1:8080
+#
+# Kill-and-restore by hand: `docker compose kill celld && docker compose rm -f celld
+# && docker volume rm celld-sqlite_celld-state && docker compose up -d celld`.
+services:
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio-data:/data]
+
+  createbucket:
+    image: minio/mc:latest
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 1; done;
+      mc mb --ignore-existing local/cells"
+
+  celld:
+    # ghcr.io/denoland/celld may disappear now that celld is discontinued, so
+    # build v0.6.3 from the pinned commit instead.
+    build:
+      context: https://github.com/denoland/celld.git#8702f6d186c77698dbfb30cf29e3b1922a88f008
+      args:
+        CELLD_PROFILE: lab
+    depends_on: [createbucket]
+    environment:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      CELLD_WATCH: /var/lib/celld/state
+    command:
+      - --bucket=s3://cells
+      - --endpoint=http://minio:9000
+      - --region=us-east-1
+      - --listen=0.0.0.0:8080
+      - --internal-listen=0.0.0.0:8081
+      - --advertise=celld:8081
+    ports: ["8080:8080"]
+    volumes: [celld-state:/var/lib/celld]
+
+volumes:
+  minio-data:
+  celld-state:
